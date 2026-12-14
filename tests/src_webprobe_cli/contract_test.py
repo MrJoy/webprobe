@@ -530,6 +530,29 @@ class TestAnalyzeCmd:
 
                 assert result.exit_code == 0
 
+    def test_analyze_cmd_passes_mask(self, cli_runner, valid_run_dir, mock_config, tmp_path):
+        """Test analyze_cmd hands --mask to analyze."""
+        mask = tmp_path / "mask.yaml"
+        mask.write_text("rules: []\n")
+        with patch('src.webprobe.cli.load_config') as mock_load_cfg:
+            mock_load_cfg.return_value = mock_config
+
+            with patch('webprobe.differ.load_run') as mock_load, \
+                 patch('webprobe.analyzer.analyze') as mock_analyze:
+
+                mock_run = MagicMock()
+                mock_load.return_value = mock_run
+                mock_result = MagicMock()
+                mock_result.security_findings = []
+                mock_result.masked_findings = []
+                mock_result.model_dump_json.return_value = "{}"
+                mock_analyze.return_value = (mock_result, MagicMock())
+
+                result = cli_runner.invoke(main, ['analyze', valid_run_dir, '--mask', str(mask)])
+
+                assert result.exit_code == 0, result.output
+                assert mock_analyze.call_args.kwargs.get("mask_path") == str(mask)
+
     def test_analyze_cmd_error_load(self, cli_runner, invalid_run_dir, mock_config):
         """Test analyze_cmd fails with load_error when cannot load run data."""
         with patch('src.webprobe.cli.load_config') as mock_load_cfg:

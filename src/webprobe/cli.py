@@ -142,7 +142,7 @@ def run(ctx: click.Context, url: str, project_root: str | None, source_scan: boo
 
         # Phase 3: Analyze
         click.echo("Phase 3: Analyzing...")
-        analysis_result, analyze_phase = analyze(graph, config)
+        analysis_result, analyze_phase = analyze(graph, config, mask_path=mask_path)
         run_obj.phases.append(analyze_phase)
         run_obj.analysis = analysis_result
         (run_dir / "analysis.json").write_text(analysis_result.model_dump_json(indent=2))
@@ -157,6 +157,8 @@ def run(ctx: click.Context, url: str, project_root: str | None, source_scan: boo
                 by_sev[sf.severity.value] = by_sev.get(sf.severity.value, 0) + 1
             parts = [f"{v} {k}" for k, v in sorted(by_sev.items())]
             click.echo(f"  Security findings: {len(analysis_result.security_findings)} ({', '.join(parts)})")
+        if analysis_result.masked_findings:
+            click.echo(f"  Masked findings: {len(analysis_result.masked_findings)}")
 
         # Phase 3b: Source analysis (optional, but reports as a first-class phase)
         configured_source_scan = getattr(getattr(config, "source_analysis", None), "enabled", False) is True
@@ -559,8 +561,10 @@ def capture(ctx: click.Context, run_dir: str) -> None:
 
 @main.command()
 @click.argument("run_dir", type=click.Path(exists=True))
+@click.option("--mask", "mask_path", type=click.Path(exists=True), default=None,
+              help="Path to mask YAML for suppressing known findings.")
 @click.pass_context
-def analyze_cmd(ctx: click.Context, run_dir: str) -> None:
+def analyze_cmd(ctx: click.Context, run_dir: str, mask_path: str | None) -> None:
     """Phase 3 only: Analyze an existing run."""
     from webprobe.analyzer import analyze
     from webprobe.reporter import generate_report
@@ -581,7 +585,7 @@ def analyze_cmd(ctx: click.Context, run_dir: str) -> None:
         raise click.ClickException(f"No graph.json or report.json in {rd}")
 
     click.echo("Analyzing...")
-    result, phase = analyze(graph, config)
+    result, phase = analyze(graph, config, mask_path=mask_path)
     (rd / "analysis.json").write_text(result.model_dump_json(indent=2))
 
     m = result.graph_metrics
@@ -596,6 +600,8 @@ def analyze_cmd(ctx: click.Context, run_dir: str) -> None:
             by_sev[sf.severity.value] = by_sev.get(sf.severity.value, 0) + 1
         parts = [f"{v} {k}" for k, v in sorted(by_sev.items())]
         click.echo(f"  Security findings: {len(result.security_findings)} ({', '.join(parts)})")
+    if result.masked_findings:
+        click.echo(f"  Masked findings: {len(result.masked_findings)}")
 
     # Generate report
     from webprobe.models import AnalysisResult, PhaseStatus, Run, SiteGraph

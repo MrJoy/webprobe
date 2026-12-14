@@ -392,6 +392,8 @@ class AnalysisResult(BaseModel):
     timing_outliers: list[TimingOutlier] = Field(default_factory=list)
     prime_paths: list[PrimePath] = Field(default_factory=list)
     security_findings: list[SecurityFinding] = Field(default_factory=list)
+    # Findings a mask rule suppressed. They stay in the run for transparency but count toward nothing.
+    masked_findings: list[SecurityFinding] = Field(default_factory=list)
     compliance: ComplianceSummary | None = None
 
 

@@ -243,8 +243,16 @@ def _enumerate_prime_paths(G: nx.DiGraph, max_loop: int = 2, max_paths: int = 10
     return prime
 
 
-def analyze(graph: SiteGraph, config: "WebprobeConfig | None" = None) -> tuple[AnalysisResult, PhaseStatus]:
-    """Phase 3: Analyze the site graph."""
+def analyze(
+    graph: SiteGraph,
+    config: "WebprobeConfig | None" = None,
+    mask_path: str | None = None,
+) -> tuple[AnalysisResult, PhaseStatus]:
+    """Phase 3: Analyze the site graph.
+
+    Security findings go through the mask file, the same one explore and advocate use: mask_path if
+    given, otherwise webprobe-mask.yaml or .webprobe/mask.yaml in the working directory.
+    """
     phase = PhaseStatus(
         phase="analyze",
         status="running",
@@ -252,6 +260,7 @@ def analyze(graph: SiteGraph, config: "WebprobeConfig | None" = None) -> tuple[A
     )
     start = time.monotonic()
 
+    from webprobe.mask import apply_mask, load_mask
     from webprobe.security import scan_graph
 
     G = _build_nx_graph(graph)
@@ -260,7 +269,7 @@ def analyze(graph: SiteGraph, config: "WebprobeConfig | None" = None) -> tuple[A
     auth_violations = _find_auth_violations(graph)
     timing_outliers = _find_timing_outliers(graph)
     prime_paths = _enumerate_prime_paths(G)
-    security_findings = scan_graph(graph, config)
+    security_findings, masked_findings = apply_mask(scan_graph(graph, config), load_mask(mask_path))
 
     result = AnalysisResult(
         graph_metrics=metrics,
@@ -269,6 +278,7 @@ def analyze(graph: SiteGraph, config: "WebprobeConfig | None" = None) -> tuple[A
         timing_outliers=timing_outliers,
         prime_paths=prime_paths,
         security_findings=security_findings,
+        masked_findings=masked_findings,
     )
 
     # Compliance annotation
