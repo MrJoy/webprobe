@@ -251,7 +251,8 @@ def analyze(
     """Phase 3: Analyze the site graph.
 
     Security findings go through the mask file, the same one explore and advocate use: mask_path if
-    given, otherwise webprobe-mask.yaml or .webprobe/mask.yaml in the working directory.
+    given, otherwise webprobe-mask.yaml or .webprobe/mask.yaml in the working directory. scan_graph
+    applies it page by page, before site-wide findings are consolidated.
     """
     phase = PhaseStatus(
         phase="analyze",
@@ -260,7 +261,7 @@ def analyze(
     )
     start = time.monotonic()
 
-    from webprobe.mask import apply_mask, load_mask
+    from webprobe.mask import load_mask
     from webprobe.security import scan_graph
 
     G = _build_nx_graph(graph)
@@ -269,7 +270,8 @@ def analyze(
     auth_violations = _find_auth_violations(graph)
     timing_outliers = _find_timing_outliers(graph)
     prime_paths = _enumerate_prime_paths(G)
-    security_findings, masked_findings = apply_mask(scan_graph(graph, config), load_mask(mask_path))
+    masked_findings: list = []
+    security_findings = scan_graph(graph, config, mask=load_mask(mask_path), masked=masked_findings)
 
     result = AnalysisResult(
         graph_metrics=metrics,

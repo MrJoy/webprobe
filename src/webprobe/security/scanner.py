@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from webprobe.mask import MaskConfig, apply_mask
+
 from webprobe.models import (
     AuthContext,
     NodeCapture,
@@ -109,7 +111,12 @@ def scan_capture(url: str, capture: NodeCapture) -> list[SecurityFinding]:
     return findings
 
 
-def scan_graph(graph: SiteGraph, config: Any = None) -> list[SecurityFinding]:
+def scan_graph(
+    graph: SiteGraph,
+    config: Any = None,
+    mask: MaskConfig | None = None,
+    masked: list[SecurityFinding] | None = None,
+) -> list[SecurityFinding]:
     """Run security scans across all captured nodes. Returns consolidated findings.
 
     Site-wide findings (headers, missing policies) are consolidated into a single
@@ -119,10 +126,22 @@ def scan_graph(graph: SiteGraph, config: Any = None) -> list[SecurityFinding]:
     Args:
         graph: The site graph with all captured nodes.
         config: Optional configuration (reserved for future use).
+        mask: Optional mask rules. Each page's findings go through the mask before
+            they are attached to the capture or consolidated, so a rule for one URL
+            never hides a site-wide finding on another page.
+        masked: Optional list that receives every finding the mask suppressed.
 
     Returns:
         Consolidated list of SecurityFinding.
     """
+    def _unmasked(findings: list[SecurityFinding]) -> list[SecurityFinding]:
+        if mask is None:
+            return findings
+        kept, suppressed = apply_mask(findings, mask)
+        if masked is not None:
+            masked.extend(suppressed)
+        return kept
+
     # Categories where findings are typically identical across all pages
     SITE_WIDE_CATEGORIES = {SecurityCategory.headers, SecurityCategory.xss}
     SITE_WIDE_TITLES = {
@@ -154,7 +173,7 @@ def scan_graph(graph: SiteGraph, config: Any = None) -> list[SecurityFinding]:
 
     for node in graph.nodes.values():
         for capture in node.captures:
-            findings = scan_capture(node.id, capture)
+            findings = _unmasked(scan_capture(node.id, capture))
             for f in findings:
                 # Attach to capture for per-node reporting
                 capture.security_findings.append(f)
@@ -180,7 +199,7 @@ def scan_graph(graph: SiteGraph, config: Any = None) -> list[SecurityFinding]:
     if graph.tls_info is not None:
         root_url = graph.root_url or (graph.seed_urls[0] if graph.seed_urls else "")
         tls_findings = check_tls(root_url, graph.tls_info)
-        per_url.extend(tls_findings)
+        per_url.extend(_unmasked(tls_findings))
 
     # --- Site-wide auth checks ---
     # Check if ANY page has a logout link across all captures
@@ -213,13 +232,13 @@ def scan_graph(graph: SiteGraph, config: Any = None) -> list[SecurityFinding]:
 
         if not has_session_cookie:
             root_url = graph.root_url or (graph.seed_urls[0] if graph.seed_urls else "")
-            per_url.append(SecurityFinding(
+            per_url.extend(_unmasked([SecurityFinding(
                 category=SecurityCategory.auth_session,
                 severity=SecuritySeverity.info,
                 title="Logout link found but no session cookie detected",
                 detail="Site appears to have authentication (logout link found) but no session cookie was observed. Session may use a non-cookie mechanism.",
                 url=root_url,
                 auth_context=AuthContext.anonymous,
-            ))
+            )]))
 
     return list(consolidated.values()) + per_url

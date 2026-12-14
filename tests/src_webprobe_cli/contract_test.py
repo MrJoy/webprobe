@@ -553,6 +553,30 @@ class TestAnalyzeCmd:
                 assert result.exit_code == 0, result.output
                 assert mock_analyze.call_args.kwargs.get("mask_path") == str(mask)
 
+    def test_analyze_cmd_rejects_mask_directory(self, cli_runner, valid_run_dir, tmp_path):
+        """--mask must name a file; a directory is a usage error, not a crash."""
+        result = cli_runner.invoke(main, ['analyze', valid_run_dir, '--mask', str(tmp_path)])
+
+        assert result.exit_code == 2
+        assert "is a directory" in result.output
+
+    @pytest.mark.parametrize("content, message", [
+        ("rules: [\n", "Invalid mask file"),
+        ("rules:\n  - title_pattern: \"(unclosed\"\n", "Invalid mask file"),
+        ("rules:\n  - nope: 1\n    title_pattern: 3\n", "Invalid mask file"),
+    ])
+    def test_analyze_cmd_reports_bad_mask(self, cli_runner, valid_run_dir, tmp_path, content, message):
+        """Malformed YAML, a bad regex or a bad field is a clean error before any analysis runs."""
+        mask = tmp_path / "mask.yaml"
+        mask.write_text(content)
+        with patch('webprobe.analyzer.analyze') as mock_analyze:
+            result = cli_runner.invoke(main, ['analyze', valid_run_dir, '--mask', str(mask)])
+
+        assert result.exit_code == 1
+        assert message in result.output
+        assert "Traceback" not in result.output
+        mock_analyze.assert_not_called()
+
     def test_analyze_cmd_error_load(self, cli_runner, invalid_run_dir, mock_config):
         """Test analyze_cmd fails with load_error when cannot load run data."""
         with patch('src.webprobe.cli.load_config') as mock_load_cfg:

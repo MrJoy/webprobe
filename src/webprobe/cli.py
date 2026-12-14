@@ -51,6 +51,24 @@ def _apply_compliance(config: WebprobeConfig, findings: list):
     return annotate_findings(findings, mappings, enabled)
 
 
+def _check_mask(mask_path: str | None) -> None:
+    """Load the mask (mask_path, or the default locations) and compile its patterns, so a bad mask
+    stops the command before any crawling or analysis instead of failing partway through."""
+    import re
+
+    from pydantic import ValidationError
+
+    from webprobe.mask import load_mask
+
+    try:
+        mask = load_mask(mask_path)
+        for rule in mask.rules:
+            re.compile(rule.url_pattern)
+            re.compile(rule.title_pattern)
+    except (OSError, yaml.YAMLError, ValidationError, re.error) as exc:
+        raise click.ClickException(f"Invalid mask file: {exc}") from exc
+
+
 def _finding_counts(findings: list) -> str:
     by_sev: dict[str, int] = {}
     for finding in findings:
@@ -76,7 +94,7 @@ def _finding_counts(findings: list) -> str:
               default="anthropic", help="LLM provider for exploration.")
 @click.option("--llm-model", default=None, help="Override LLM model name.")
 @click.option("--agents", type=int, default=5, help="Number of concurrent exploration agents.")
-@click.option("--mask", "mask_path", type=click.Path(exists=True), default=None,
+@click.option("--mask", "mask_path", type=click.Path(exists=True, dir_okay=False, readable=True), default=None,
               help="Path to mask YAML for suppressing known findings.")
 @click.option("--js", "render_js", is_flag=True, default=False,
               help="Use Playwright for JS rendering during site mapping.")
@@ -101,6 +119,7 @@ def run(ctx: click.Context, url: str, project_root: str | None, source_scan: boo
         config.capture.concurrency = concurrency
     if render_js:
         config.crawl.render_js = True
+    _check_mask(mask_path)
 
     async def _run() -> None:
         from webprobe.models import Run
@@ -561,13 +580,15 @@ def capture(ctx: click.Context, run_dir: str) -> None:
 
 @main.command()
 @click.argument("run_dir", type=click.Path(exists=True))
-@click.option("--mask", "mask_path", type=click.Path(exists=True), default=None,
+@click.option("--mask", "mask_path", type=click.Path(exists=True, dir_okay=False, readable=True), default=None,
               help="Path to mask YAML for suppressing known findings.")
 @click.pass_context
 def analyze_cmd(ctx: click.Context, run_dir: str, mask_path: str | None) -> None:
     """Phase 3 only: Analyze an existing run."""
     from webprobe.analyzer import analyze
     from webprobe.reporter import generate_report
+
+    _check_mask(mask_path)
 
     config: WebprobeConfig = ctx.obj["config"]
     rd = Path(run_dir)

@@ -787,7 +787,22 @@ def test_analyze_includes_security_findings(mock_scan_graph, linear_graph):
     assert hasattr(result, 'security_findings')
     assert len(result.security_findings) == 1
     assert result.security_findings[0].title == "XSS vulnerability"
-    mock_scan_graph.assert_called_once_with(linear_graph, None)
+    mock_scan_graph.assert_called_once()
+    assert mock_scan_graph.call_args.args == (linear_graph, None)
+
+
+def _scan_honoring_mask(findings):
+    """Stand-in for scan_graph that masks the way the real one does, through the mask it's handed."""
+    from webprobe.mask import apply_mask
+
+    def fake(graph, config=None, mask=None, masked=None):
+        if mask is None:
+            return list(findings)
+        kept, suppressed = apply_mask(list(findings), mask)
+        if masked is not None:
+            masked.extend(suppressed)
+        return kept
+    return fake
 
 
 def _privacy_and_xss_findings():
@@ -803,7 +818,7 @@ def _privacy_and_xss_findings():
 @patch('webprobe.security.scan_graph')
 def test_analyze_applies_mask_file(mock_scan_graph, linear_graph, tmp_path):
     """A mask file suppresses matching findings in Phase 3 and keeps them, apart, in masked_findings"""
-    mock_scan_graph.return_value = _privacy_and_xss_findings()
+    mock_scan_graph.side_effect = _scan_honoring_mask(_privacy_and_xss_findings())
     mask = tmp_path / "mask.yaml"
     mask.write_text(
         "rules:\n"
@@ -821,7 +836,7 @@ def test_analyze_applies_mask_file(mock_scan_graph, linear_graph, tmp_path):
 @patch('webprobe.security.scan_graph')
 def test_analyze_finds_default_mask(mock_scan_graph, linear_graph, tmp_path, monkeypatch):
     """With no mask_path, analyze loads .webprobe/mask.yaml from the working directory, as explore does"""
-    mock_scan_graph.return_value = _privacy_and_xss_findings()
+    mock_scan_graph.side_effect = _scan_honoring_mask(_privacy_and_xss_findings())
     (tmp_path / ".webprobe").mkdir()
     (tmp_path / ".webprobe" / "mask.yaml").write_text(
         "rules:\n  - title_pattern: \"^No privacy policy link found$\"\n"
@@ -837,7 +852,7 @@ def test_analyze_finds_default_mask(mock_scan_graph, linear_graph, tmp_path, mon
 @patch('webprobe.security.scan_graph')
 def test_analyze_without_mask_keeps_everything(mock_scan_graph, linear_graph, tmp_path, monkeypatch):
     """No mask anywhere: every finding stays, and masked_findings is empty"""
-    mock_scan_graph.return_value = _privacy_and_xss_findings()
+    mock_scan_graph.side_effect = _scan_honoring_mask(_privacy_and_xss_findings())
     monkeypatch.chdir(tmp_path)
 
     result, status = analyze(linear_graph)

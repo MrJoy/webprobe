@@ -1735,3 +1735,81 @@ def test_boundary_large_collections():
     
     result = check_mixed_content("https://example.com", capture)
     assert isinstance(result, list)
+
+
+# ============================================================================
+# TEST: scan_graph with a mask
+# ============================================================================
+
+def _bare_page(url):
+    """A page with no security headers, so it yields the site-wide 'Missing ... header' findings."""
+    node = Mock()
+    node.id = url
+    capture = Mock()
+    capture.security_findings = []
+    capture.response_headers = Mock()
+    capture.response_headers.raw = {}
+    capture.cookies = []
+    capture.forms = []
+    capture.auth_context = AuthContext.anonymous
+    capture.resources = []
+    capture.page_text = "Content"
+    capture.outgoing_links = []
+    node.captures = [capture]
+    return node
+
+
+def _graph_of(nodes):
+    graph = Mock()
+    graph.nodes = {n.id: n for n in nodes}
+    graph.tls_info = None
+    graph.root_url = ""
+    graph.seed_urls = []
+    return graph
+
+
+HSTS = "Missing Strict-Transport-Security header"
+P1 = "https://example.com/p1"
+P2 = "https://example.com/p2"
+
+
+@pytest.mark.parametrize("order", [(P1, P2), (P2, P1)])
+def test_scan_graph_masks_per_page_before_consolidating(order):
+    """A rule for one page removes only that page from a site-wide finding, whichever page comes first."""
+    from webprobe.mask import MaskConfig, MaskRule
+
+    pages = {url: _bare_page(url) for url in order}
+    mask = MaskConfig(rules=[MaskRule(url_pattern=r"/p1$", title_pattern=f"^{HSTS}$")])
+    masked = []
+
+    result = scan_graph(_graph_of(pages.values()), mask=mask, masked=masked)
+
+    hsts = [f for f in result if f.title == HSTS]
+    assert len(hsts) == 1
+    assert hsts[0].url == P2
+    assert hsts[0].affected_urls == [P2]
+    assert [(f.url, f.title) for f in masked] == [(P1, HSTS)]
+
+
+@pytest.mark.parametrize("order", [(P1, P2), (P2, P1)])
+def test_scan_graph_keeps_masked_findings_off_the_page(order):
+    """A masked finding stays out of its capture's per-page list; other pages keep theirs."""
+    from webprobe.mask import MaskConfig, MaskRule
+
+    pages = {url: _bare_page(url) for url in order}
+    mask = MaskConfig(rules=[MaskRule(url_pattern=r"/p1$", title_pattern=f"^{HSTS}$")])
+
+    scan_graph(_graph_of(pages.values()), mask=mask, masked=[])
+
+    assert HSTS not in [f.title for f in pages[P1].captures[0].security_findings]
+    assert HSTS in [f.title for f in pages[P2].captures[0].security_findings]
+
+
+def test_scan_graph_without_mask_is_unchanged():
+    """No mask: the same findings as before, and nothing collected as masked."""
+    masked = []
+    plain = scan_graph(_graph_of([_bare_page(P1), _bare_page(P2)]))
+    with_none = scan_graph(_graph_of([_bare_page(P1), _bare_page(P2)]), mask=None, masked=masked)
+
+    assert [(f.title, f.affected_urls) for f in with_none] == [(f.title, f.affected_urls) for f in plain]
+    assert masked == []
